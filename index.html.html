@@ -36,6 +36,7 @@
    <button class="nav-btn" data-page="catalog" onclick="showPage('catalog')"><span>▣</span><span>Catálogo</span></button>
    <button class="nav-btn" data-page="customers" onclick="showPage('customers')"><span>♙</span><span>Clientes</span></button>
    <button class="nav-btn" data-page="orders" onclick="showPage('orders')"><span>▧</span><span>Pedidos</span></button>
+   <button class="nav-btn" data-page="agenda" onclick="showPage('agenda')"><span>▦</span><span>Agenda</span></button>
    <button class="nav-btn" data-page="expenses" onclick="showPage('expenses')"><span>↘</span><span>Despesas</span></button>
    <button class="nav-btn" data-page="reports" onclick="showPage('reports')"><span>▥</span><span>Relatórios</span></button>
    <button class="nav-btn" data-page="audit" onclick="showPage('audit')"><span>◷</span><span>Histórico</span></button>
@@ -85,19 +86,48 @@ async function persistCloudSnapshot(d){const old=cloudBaseline||emptyDb(),uid=cu
  cloudBaseline=JSON.parse(JSON.stringify(d))}
 
 function showPage(p){page=p;document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.page===p));render()}
-function render(){document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.page===page));({dashboard:renderDashboard,stock:renderStock,pricing:renderPricing,catalog:renderCatalog,customers:renderCustomers,orders:renderOrders,expenses:renderExpenses,reports:renderReports,audit:renderAudit,backup:renderBackup}[page]||renderDashboard)()}
+function render(){document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.page===page));({dashboard:renderDashboard,stock:renderStock,pricing:renderPricing,catalog:renderCatalog,customers:renderCustomers,orders:renderOrders,agenda:renderAgenda,expenses:renderExpenses,reports:renderReports,audit:renderAudit,backup:renderBackup}[page]||renderDashboard)()}
 function head(title,sub,button=''){return `<div class="page-head"><div><h2>${title}</h2><p>${sub}</p></div>${button}</div>`}
 function renderDashboard(){
- const low=db.materials.filter(m=>Number(m.qty)<=Number(m.min));const stockValue=db.materials.reduce((s,m)=>s+Number(m.qty)*unitCost(m),0);
- $('content').innerHTML=head('Visão geral','Resumo rápido do seu ateliê')+`
- <div class="grid">
+ const low=db.materials.filter(m=>Number(m.qty)<=Number(m.min));
+ const stockValue=db.materials.reduce((s,m)=>s+Number(m.qty)*unitCost(m),0);
+ const today=new Date(); today.setHours(0,0,0,0);
+ const monthKey=today.toISOString().slice(0,7);
+ const monthOrders=db.orders.filter(o=>(o.createdAt||'').slice(0,7)===monthKey);
+ const revenue=monthOrders.reduce((s,o)=>s+Number(o.total||0),0);
+ const received=monthOrders.reduce((s,o)=>s+Number(o.paid||0),0);
+ const costs=monthOrders.reduce((s,o)=>s+Number(o.cost||0),0);
+ const expenses=db.expenses.filter(x=>(x.date||'').slice(0,7)===monthKey).reduce((s,x)=>s+Number(x.value||0),0);
+ const result=revenue-costs-expenses;
+ const upcoming=db.orders.filter(o=>o.due && o.status!=='Entregue' && new Date(o.due+'T00:00:00')>=today).sort((a,b)=>a.due.localeCompare(b.due)).slice(0,6);
+ const overdue=db.orders.filter(o=>o.due && o.status!=='Entregue' && new Date(o.due+'T00:00:00')<today);
+ $('content').innerHTML=head('Visão geral','Resumo financeiro, produção e estoque do seu ateliê')+
+ `<div class="grid">
+  <div class="stat"><div class="label">Faturamento contratado no mês</div><div class="value">${money(revenue)}</div><div class="hint">Pedidos criados neste mês</div></div>
+  <div class="stat"><div class="label">Recebido nos pedidos do mês</div><div class="value">${money(received)}</div><div class="hint">Valor recebido informado nos pedidos</div></div>
+  <div class="stat"><div class="label">Despesas lançadas no mês</div><div class="value">${money(expenses)}</div><div class="hint">Compras e despesas registradas</div></div>
+  <div class="stat"><div class="label">Resultado estimado</div><div class="value" style="color:${result>=0?'var(--green)':'#b33d47'}">${money(result)}</div><div class="hint">Contratado − custo estimado − despesas</div></div>
   <div class="stat"><div class="label">Materiais cadastrados</div><div class="value">${db.materials.length}</div><div class="hint">Itens no estoque</div></div>
   <div class="stat"><div class="label">Produtos precificados</div><div class="value">${db.products.length}</div><div class="hint">No catálogo interno</div></div>
-  <div class="stat"><div class="label">Itens com estoque baixo</div><div class="value" style="color:${low.length?'#bd632b':'var(--green)'}">${low.length}</div><div class="hint">No mínimo ou abaixo dele</div></div>
+  <div class="stat"><div class="label">Estoque baixo</div><div class="value" style="color:${low.length?'#bd632b':'var(--green)'}">${low.length}</div><div class="hint">No mínimo ou abaixo dele</div></div>
   <div class="stat"><div class="label">Valor estimado em estoque</div><div class="value" style="font-size:21px">${money(stockValue)}</div><div class="hint">Com base no custo unitário</div></div>
  </div>
+ <section class="panel"><h3>📅 Próximas entregas</h3>${overdue.length?`<div class="notice">Há ${overdue.length} pedido(s) em atraso. Confira a agenda.</div>`:''}${upcoming.length?`<div class="table-wrap"><table><thead><tr><th>Entrega</th><th>Pedido</th><th>Cliente</th><th>Status</th><th>Saldo</th></tr></thead><tbody>${upcoming.map(o=>`<tr><td><strong>${new Date(o.due+'T12:00:00').toLocaleDateString('pt-BR')}</strong></td><td>${esc(o.title)}</td><td>${esc(o.customerName)}</td><td>${statusBadge(o.status)}</td><td>${money(Math.max(0,Number(o.total)-Number(o.paid)))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Nenhuma entrega futura cadastrada.</div>'}<div class="form-actions"><button class="btn secondary" onclick="showPage('agenda')">Abrir agenda completa</button></div></section>
  <section class="panel"><h3>⚠️ Atenção ao estoque</h3>${low.length?`<div class="table-wrap"><table><thead><tr><th>Material</th><th>Disponível</th><th>Mínimo</th><th>Unidade</th></tr></thead><tbody>${low.map(m=>`<tr><td><strong>${esc(m.name)}</strong></td><td><span class="badge low">${num(m.qty)}</span></td><td>${num(m.min)}</td><td>${esc(m.unit)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Tudo certo! Nenhum material está abaixo do estoque mínimo.</div>'}</section>
- <section class="panel"><h3>Atividade recente</h3>${db.movements.length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Material</th><th>Movimento</th><th>Quantidade</th><th>Responsável</th></tr></thead><tbody>${db.movements.slice(-8).reverse().map(m=>`<tr><td>${new Date(m.date).toLocaleString('pt-BR')}</td><td>${esc(m.name)}</td><td>${m.type==='in'?'Entrada':'Baixa'}</td><td>${num(m.qty)}</td><td>${esc(m.user)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">As entradas e baixas realizadas aparecerão aqui.</div>'}</section>`;
+ <section class="panel"><h3>Atividade recente do estoque</h3>${db.movements.length?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Material</th><th>Movimento</th><th>Quantidade</th><th>Responsável</th></tr></thead><tbody>${db.movements.slice(-8).reverse().map(m=>`<tr><td>${new Date(m.date).toLocaleString('pt-BR')}</td><td>${esc(m.name)}</td><td>${m.type==='in'?'Entrada':'Baixa'}</td><td>${num(m.qty)}</td><td>${esc(m.user)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">As entradas e baixas realizadas aparecerão aqui.</div>'}</section>
+ <p class="muted" style="font-size:12px">Indicadores financeiros são estimativas com base nos pedidos e despesas cadastrados. O valor recebido considera o campo “já recebido” dos pedidos; ainda não há data individual para cada recebimento.</p>`;
+}
+function renderAgenda(){
+ const today=new Date();today.setHours(0,0,0,0);
+ const dated=db.orders.filter(o=>o.due).sort((a,b)=>a.due.localeCompare(b.due));
+ const overdue=dated.filter(o=>o.status!=='Entregue'&&new Date(o.due+'T00:00:00')<today);
+ const next=dated.filter(o=>o.status!=='Entregue'&&new Date(o.due+'T00:00:00')>=today);
+ const row=o=>`<tr><td><strong>${new Date(o.due+'T12:00:00').toLocaleDateString('pt-BR')}</strong></td><td>${esc(o.title)}</td><td>${esc(o.customerName)}</td><td>${statusBadge(o.status)}</td><td>${money(o.total)}</td><td><button class="btn outline small" onclick="orderForm('${o.id}')">Abrir pedido</button></td></tr>`;
+ $('content').innerHTML=head('Agenda de encomendas','Acompanhe entregas próximas e pedidos em atraso.',`<button class="btn" onclick="showPage('orders')">+ Novo pedido</button>`)+
+ `<div class="grid"><div class="stat"><div class="label">Entregas futuras</div><div class="value">${next.length}</div></div><div class="stat"><div class="label">Pedidos em atraso</div><div class="value" style="color:${overdue.length?'#b33d47':'var(--green)'}">${overdue.length}</div></div><div class="stat"><div class="label">Sem data de entrega</div><div class="value">${db.orders.filter(o=>!o.due&&o.status!=='Entregue').length}</div></div><div class="stat"><div class="label">Entregues</div><div class="value">${db.orders.filter(o=>o.status==='Entregue').length}</div></div></div>
+ <section class="panel"><h3>🔴 Pedidos em atraso</h3><div class="table-wrap"><table><thead><tr><th>Prazo</th><th>Pedido</th><th>Cliente</th><th>Status</th><th>Valor</th><th></th></tr></thead><tbody>${overdue.length?overdue.map(row).join(''):'<tr><td colspan="6" class="empty">Nenhum pedido em atraso.</td></tr>'}</tbody></table></div></section>
+ <section class="panel"><h3>Próximas entregas</h3><div class="table-wrap"><table><thead><tr><th>Prazo</th><th>Pedido</th><th>Cliente</th><th>Status</th><th>Valor</th><th></th></tr></thead><tbody>${next.length?next.map(row).join(''):'<tr><td colspan="6" class="empty">Nenhuma entrega futura cadastrada.</td></tr>'}</tbody></table></div></section>
+ <section class="panel"><h3>Todos os pedidos com data</h3><div class="table-wrap"><table><thead><tr><th>Prazo</th><th>Pedido</th><th>Cliente</th><th>Status</th><th>Valor</th><th></th></tr></thead><tbody>${dated.length?dated.map(row).join(''):'<tr><td colspan="6" class="empty">Ainda não há pedidos com data de entrega.</td></tr>'}</tbody></table></div></section>`;
 }
 function unitCost(m){return Number(m.packValue||0)/Math.max(Number(m.packQty||0),1)}
 function renderStock(){
